@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PeerChat — Host</title>
+  <style>
+    :root{--bg:#f3f6fb;--card:#ffffff;--muted:#64748b;--accent:#0b6cff;--danger:#ef4444}
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    body{margin:0;background:linear-gradient(180deg,#eef4ff 0%, #f8fafc 100%);color:#0f172a}
+    .wrap{max-width:980px;margin:36px auto;padding:20px;background:var(--card);border-radius:12px;box-shadow:0 10px 30px rgba(12,20,40,.06)}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    h1{margin:0;font-size:20px}
+    .row{display:flex;gap:8px;align-items:center}
+    input,button,select{font:inherit}
+    input[type="text"]{padding:10px;border-radius:10px;border:1px solid #e6eefc;background:#fbfdff;width:100%}
+    button{background:var(--accent);color:#fff;border:0;padding:9px 12px;border-radius:10px;cursor:pointer}
+    button.ghost{background:#fff;border:1px solid #e6eefc;color:#0b6cff}
+    button.warn{background:var(--danger)}
+    .controls{display:flex;gap:8px;align-items:center}
+    .grid{display:grid;grid-template-columns:1fr 320px;gap:16px;margin-top:16px}
+    .panel{background:#f8fbff;border:1px solid #eef6ff;padding:12px;border-radius:10px}
+    .small{font-size:13px;color:var(--muted)}
+    #messages{height:320px;overflow:auto;padding:10px;border-radius:8px;background:#0b1220;color:#fff}
+    .msg{padding:8px;border-radius:8px;margin-bottom:8px;background:rgba(255,255,255,.03)}
+    .meta{font-weight:700;margin-bottom:6px}
+    #users{max-height:200px;overflow:auto;padding:8px;border-radius:8px;background:#fff;border:1px solid #eef2f6}
+    .userRow{display:flex;justify-content:space-between;align-items:center;padding:6px;border-bottom:1px solid #f1f5f9}
+    .userRow:last-child{border-bottom:0}
+    .adminTag{background:var(--danger);color:#fff;padding:2px 8px;border-radius:999px;font-size:12px;margin-left:8px}
+    footer{margin-top:14px;color:var(--muted);font-size:13px}
+    .log{font-family:monospace;font-size:12px;background:#f1f5f9;padding:8px;border-radius:8px;max-height:120px;overflow:auto}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>PeerChat — Host</h1>
+        <div class="small">Start a host so others can join by Host ID. Host stores accounts & messages in memory.</div>
+      </div>
+      <div class="controls">
+        <input id="hostId" type="text" placeholder="host-id (leave blank → random)" />
+        <button id="startBtn">Start Host</button>
+        <button id="stopBtn" class="ghost" disabled>Stop</button>
+        <button id="copyLink" class="ghost" disabled>Copy Link</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="panel">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="small">Host status</div>
+              <strong id="status">idle</strong>
+            </div>
+            <div class="small" id="hostInfo"></div>
+          </div>
+
+          <hr style="margin:12px 0;border:none;border-top:1px solid #eef6ff" />
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <div style="flex:1;min-width:180px">
+              <div class="small">Create local admin</div>
+              <div class="row" style="margin-top:6px">
+                <input id="adminUser" type="text" placeholder="username" />
+                <button id="makeAdmin" class="ghost">Create</button>
+              </div>
+              <div class="small" style="margin-top:6px">Default admin available: username "admin", password "admin"</div>
+            </div>
+            <div style="width:220px">
+              <div class="small">Quick host actions</div>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <button id="clearMsgs" class="ghost">Clear Messages</button>
+                <button id="resetUsers" class="ghost">Reset Users</button>
+              </div>
+            </div>
+          </div>
+
+          <hr style="margin:12px 0;border:none;border-top:1px solid #eef6ff" />
+
+          <div>
+            <div class="small">Messages (host relays to connected clients)</div>
+            <div id="messages"></div>
+          </div>
+
+          <hr style="margin:12px 0;border:none;border-top:1px solid #eef6ff" />
+
+          <div class="small">Debug log</div>
+          <div id="log" class="log"></div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="panel">
+          <div class="small">Connected users</div>
+          <div id="users"></div>
+        </div>
+
+        <div class="panel" style="margin-top:12px">
+          <div class="small">How it works</div>
+          <ul style="margin:8px 0 0 18px" class="small">
+            <li>Host runs in a browser. If host closes the page data is lost.</li>
+            <li>Clients join using the Host ID and sign in/create account on the host.</li>
+            <li>Host relays messages and manages users (ban/make admin/delete msg).</li>
+          </ul>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div class="panel">
+          <div class="small">Session</div>
+          <div id="session" class="small">—</div>
+        </div>
+      </aside>
+    </div>
+
+    <footer>PeerJS public signaling is used. Host must remain online. Not for production-sensitive data.</footer>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+  <script>
+    // Host-only PeerJS server-peer (single-file)
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const copyLink = document.getElementById('copyLink');
+    const hostIdInput = document.getElementById('hostId');
+    const messagesEl = document.getElementById('messages');
+    const usersEl = document.getElementById('users');
+    const statusEl = document.getElementById('status');
+    const hostInfo = document.getElementById('hostInfo');
+    const logEl = document.getElementById('log');
+    const sessionEl = document.getElementById('session');
+    const adminUser = document.getElementById('adminUser');
+    const makeAdminBtn = document.getElementById('makeAdmin');
+    const clearMsgsBtn = document.getElementById('clearMsgs');
+    const resetUsersBtn = document.getElementById('resetUsers');
+
+    let peer = null;
+    let connections = {};
+    let hostState = null; // {users, sessions, peers, messages}
+
+    function lg(...a){ try { logEl.textContent += '\\n' + a.map(x => typeof x === 'object' ? JSON.stringify(x) : x).join(' '); logEl.scrollTop = logEl.scrollHeight; }catch(e){} }
+    function setStatus(s){ statusEl.textContent = s; }
+
+    async function sha256Hex(s){
+      const enc = new TextEncoder();
+      const h = await crypto.subtle.digest('SHA-256', enc.encode(s));
+      return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2,'0')).join('');
+    }
+
+    function renderMessages(){
+      messagesEl.innerHTML = '';
+      (hostState.messages || []).slice(-200).forEach(m=>{
+        const d = document.createElement('div'); d.className='msg';
+        d.innerHTML = '<div class="meta">'+escapeHtml(m.from)+' <span class="small" style="font-weight:400;margin-left:8px;color:#cbd5e1">'+new Date(m.ts).toLocaleTimeString()+'</span></div>'
+                    + '<div>'+escapeHtml(m.text)+'</div>';
+        messagesEl.appendChild(d);
+      });
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function renderUsers(){
+      usersEl.innerHTML = '';
+      Object.keys(hostState.users || {}).forEach(name=>{
+        const rec = hostState.users[name];
+        const row = document.createElement('div'); row.className='userRow';
+        const left = document.createElement('div'); left.textContent = name + (rec.banned ? ' [banned]' : '');
+        if(rec.isAdmin) {
+          const tag = document.createElement('span'); tag.className='adminTag'; tag.textContent='admin';
+          left.appendChild(tag);
+        }
+        const right = document.createElement('div');
+        const ban = document.createElement('button'); ban.className='ghost'; ban.textContent = rec.banned ? 'Unban' : 'Ban';
+        ban.onclick = ()=> { rec.banned = !rec.banned; broadcast({type:'admin-update', users: hostState.users, messages: hostState.messages}); renderUsers(); lg('Toggled ban', name); };
+        const makeA = document.createElement('button'); makeA.className='ghost'; makeA.textContent = rec.isAdmin ? 'Revoke' : 'Make admin';
+        makeA.onclick = ()=> { rec.isAdmin = !rec.isAdmin; broadcast({type:'admin-update', users: hostState.users, messages: hostState.messages}); renderUsers(); lg('Toggled admin', name); };
+        right.appendChild(ban); right.appendChild(makeA);
+        row.appendChild(left); row.appendChild(right);
+        usersEl.appendChild(row);
+      });
+    }
+
+    function broadcast(obj){
+      Object.values(connections).forEach(c => {
+        try { c.send(obj); } catch(e) { lg('broadcast fail', e); }
+      });
+    }
+
+    function escapeHtml(s){ return (s||'').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+
+    function hostHandle(conn,data){
+      lg('host recv', conn.peer, data.type);
+      if(data.type === 'signup'){
+        const {username,passwordHash} = data;
+        if(!username || !passwordHash){ conn.send({type:'signup-reply', ok:false, err:'invalid'}); return; }
+        if(hostState.users[username]){ conn.send({type:'signup-reply', ok:false, err:'exists'}); return; }
+        hostState.users[username] = { passwordHash, isAdmin:false, banned:false, createdAt:Date.now() };
+        conn.send({type:'signup-reply', ok:true});
+        renderUsers();
+        lg('User created', username);
+      } else if(data.type === 'signin'){
+        const {username,passwordHash} = data;
+        const u = hostState.users[username];
+        if(!u){ conn.send({type:'signin-reply', ok:false, err:'notfound'}); return; }
+        if(u.banned){ conn.send({type:'signin-reply', ok:false, err:'banned'}); return; }
+        if(u.passwordHash !== passwordHash){ conn.send({type:'signin-reply', ok:false, err:'badpass'}); return; }
+        const token = 'tok-'+Math.random().toString(36).slice(2,12);
+        hostState.sessions[token] = username;
+        hostState.peers[conn.peer] = username;
+        conn.send({type:'signin-reply', ok:true, token, username, isAdmin:!!u.isAdmin, messages: hostState.messages.slice(-200)});
+        broadcast({type:'presence', users: Object.values(hostState.peers)});
+        renderUsers();
+        lg('User signed in', username);
+      } else if(data.type === 'message'){
+        const {token,text} = data; const username = hostState.sessions[token];
+        if(!username){ conn.send({type:'error', err:'not_authed'}); return; }
+        const msg = { id:'m-'+Date.now()+'-'+Math.random().toString(36).slice(2,6), from:username, text, ts:Date.now() };
+        hostState.messages.push(msg);
+        broadcast({type:'message-broadcast', msg});
+        renderMessages();
+        lg('Message broadcast', msg);
+      } else if(data.type === 'admin-action'){
+        const {token,action,target} = data; const username = hostState.sessions[token];
+        if(!username){ conn.send({type:'error', err:'not_authed'}); return; }
+        const urec = hostState.users[username]; if(!urec || !urec.isAdmin){ conn.send({type:'error', err:'not_admin'}); return; }
+        if(action === 'ban' && hostState.users[target]) hostState.users[target].banned = true;
+        if(action === 'unban' && hostState.users[target]) hostState.users[target].banned = false;
+        if(action === 'delmsg') hostState.messages = hostState.messages.filter(m => m.id !== target);
+        if(action === 'makeadmin' && hostState.users[target]) hostState.users[target].isAdmin = true;
+        if(action === 'revokeadmin' && hostState.users[target]) hostState.users[target].isAdmin = false;
+        broadcast({type:'admin-update', users: hostState.users, messages: hostState.messages.slice(-200)});
+        renderUsers(); renderMessages();
+        lg('Admin action', action, target, 'by', username);
+      } else if(data.type === 'whoami'){
+        const {token} = data; const username = hostState.sessions[token];
+        if(!username){ conn.send({type:'whoami-reply', ok:false}); return; }
+        conn.send({type:'whoami-reply', ok:true, username, isAdmin: !!hostState.users[username].isAdmin});
+      } else {
+        conn.send({type:'error', err:'unknown'});
+      }
+    }
+
+    // start host
+    startBtn.onclick = async ()=> {
+      if(peer){ try { peer.destroy(); } catch(e){} }
+      const id = (hostIdInput.value || '').trim() || null;
+      const chosen = id || 'host-'+Math.random().toString(36).slice(2,8);
+      setStatus('starting...');
+      try {
+        peer = new Peer(chosen);
+      } catch(e){
+        lg('Peer create error', e); setStatus('error creating peer'); return;
+      }
+      peer.on('open', pid => {
+        setStatus('running as ' + pid);
+        hostInfo.textContent = 'Host ID: ' + pid;
+        sessionEl.textContent = pid;
+        startBtn.disabled = true; stopBtn.disabled = false; copyLink.disabled = false;
+        // init state
+        hostState = { users:{}, sessions:{}, peers:{}, messages:[] };
+        // default admin
+        sha256Hex('admin').then(h => { hostState.users['admin'] = { passwordHash: h, isAdmin:true, banned:false, createdAt:Date.now() }; renderUsers(); lg('default admin created'); });
+        lg('Host open ' + pid);
+      });
+
+      peer.on('connection', conn => {
+        lg('incoming', conn.peer);
+        connections[conn.peer] = conn;
+        conn.on('data', d => hostHandle(conn,d));
+        conn.on('close', ()=> { lg('closed', conn.peer); if(hostState && hostState.peers[conn.peer]){ delete hostState.peers[conn.peer]; broadcast({type:'presence', users: Object.values(hostState.peers)}); } delete connections[conn.peer]; });
+        conn.on('error', e=> lg('conn err', e));
+      });
+
+      peer.on('error', e => { lg('peer err', e); setStatus('peer error'); });
+    };
+
+    stopBtn.onclick = ()=> {
+      try { Object.values(connections).forEach(c=>c.close()); } catch(e){}
+      try { if(peer) peer.destroy(); } catch(e){}
+      peer = null; connections={}; hostState=null;
+      setStatus('stopped'); startBtn.disabled = false; stopBtn.disabled = true; copyLink.disabled = true; hostInfo.textContent = ''; sessionEl.textContent = '';
+      lg('Host stopped');
+    };
+
+    copyLink.onclick = async ()=> {
+      if(!peer || !peer.id) return alert('Host not running');
+      const url = location.origin + location.pathname + '?host=' + encodeURIComponent(peer.id);
+      try { await navigator.clipboard.writeText(url); alert('Host link copied'); } catch(e){ prompt('Copy link', url); }
+    };
+
+    makeAdminBtn.onclick = async ()=> {
+      const u = (adminUser.value || '').trim();
+      if(!u || !hostState) return alert('enter username and run host');
+      if(!hostState.users[u]) {
+        const pw = prompt('Choose a password for new admin (temporary account)') || 'admin';
+        const ph = await sha256Hex(pw);
+        hostState.users[u] = { passwordHash: ph, isAdmin:true, banned:false, createdAt:Date.now() };
+      } else {
+        hostState.users[u].isAdmin = true;
+      }
+      renderUsers(); lg('Created/marked admin', u);
+      broadcast({type:'admin-update', users: hostState.users, messages: hostState.messages.slice(-200)});
+    };
+
+    clearMsgsBtn.onclick = ()=> { if(!hostState) return; hostState.messages=[]; broadcast({type:'admin-update', users: hostState.users, messages:[]}); renderMessages(); lg('Cleared messages'); };
+    resetUsersBtn.onclick = ()=> { if(!hostState) return; hostState.users={}; hostState.sessions={}; hostState.peers={}; broadcast({type:'admin-update', users: {}, messages:[]}); renderUsers(); lg('Reset users'); };
+
+    setInterval(()=> { if(hostState) { renderUsers(); renderMessages(); } }, 2000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PeerChat — Client</title>
+  <style>
+    :root{--bg:#f7fafc;--card:#fff;--accent:#0b6cff;--muted:#64748b}
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    body{margin:0;background:linear-gradient(180deg,#fbfdff 0%, #f7fafc 100%);color:#0f172a}
+    .wrap{max-width:820px;margin:36px auto;padding:20px;background:var(--card);border-radius:12px;box-shadow:0 10px 30px rgba(12,20,40,.06)}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    h1{margin:0;font-size:20px}
+    .small{font-size:13px;color:var(--muted)}
+    .row{display:flex;gap:8px;align-items:center}
+    input,button,select{font:inherit}
+    input[type="text"],input[type="password"]{padding:10px;border-radius:10px;border:1px solid #eef2ff;background:#fbfdff;width:100%}
+    button{background:var(--accent);color:#fff;border:0;padding:9px 12px;border-radius:10px;cursor:pointer}
+    button.ghost{background:#fff;border:1px solid #e6eefc;color:var(--accent)}
+    .grid{display:grid;grid-template-columns:1fr 300px;gap:16px;margin-top:18px}
+    .panel{background:#f8fbff;border:1px solid #eef6ff;padding:12px;border-radius:10px}
+    #chat{height:360px;overflow:auto;padding:10px;border-radius:8px;background:#0b1220;color:#fff}
+    .msg{padding:8px;border-radius:8px;margin-bottom:8px;background:rgba(255,255,255,.03)}
+    .meta{font-weight:700;margin-bottom:6px}
+    footer{margin-top:12px;color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>PeerChat — Client</h1>
+        <div class="small">Simple chat client: connect to host, create account, sign in and chat.</div>
+      </div>
+      <div class="row">
+        <input id="hostInput" type="text" placeholder="Enter host ID or host link (paste)" style="width:360px" />
+        <button id="connectBtn" class="ghost">Connect</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="panel">
+          <div class="small">Account</div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="suName" type="text" placeholder="Create username" />
+            <input id="suPass" type="password" placeholder="Password" />
+            <button id="signupBtn">Create</button>
+          </div>
+
+          <div style="height:8px"></div>
+
+          <div style="display:flex;gap:8px">
+            <input id="inName" type="text" placeholder="Username" />
+            <input id="inPass" type="password" placeholder="Password" />
+            <button id="signinBtn">Sign in</button>
+          </div>
+
+          <hr style="margin:12px 0;border:none;border-top:1px solid #eef6ff" />
+
+          <div class="small">Chat</div>
+          <div id="chat"></div>
+
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="msgInput" type="text" placeholder="Type a message..." />
+            <button id="sendBtn">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="panel">
+          <div class="small">Session</div>
+          <div id="sessionInfo" class="small">Not connected</div>
+
+          <div style="height:12px"></div>
+
+          <div class="small">Connected users</div>
+          <div id="users" style="margin-top:8px;max-height:220px;overflow:auto;padding:8px;border-radius:8px;background:#fff;border:1px solid #eef2f6"></div>
+
+          <div style="height:12px"></div>
+
+          <div class="small">Status & debug</div>
+          <div id="status" class="small" style="margin-top:6px">idle</div>
+          <div id="log" style="font-family:monospace;font-size:12px;background:#f1f5f9;padding:8px;border-radius:8px;margin-top:8px;max-height:120px;overflow:auto"></div>
+        </div>
+      </aside>
+    </div>
+
+    <footer>Requires host to be online. Uses PeerJS public signaling. If connection fails try another network or host ID.</footer>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+  <script>
+    // Simple client-only PeerChat (connects to host)
+    const hostInput = document.getElementById('hostInput');
+    const connectBtn = document.getElementById('connectBtn');
+    const signupBtn = document.getElementById('signupBtn');
+    const signinBtn = document.getElementById('signinBtn');
+    const suName = document.getElementById('suName');
+    const suPass = document.getElementById('suPass');
+    const inName = document.getElementById('inName');
+    const inPass = document.getElementById('inPass');
+    const chatEl = document.getElementById('chat');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const usersEl = document.getElementById('users');
+    const statusEl = document.getElementById('status');
+    const sessionInfo = document.getElementById('sessionInfo');
+    const logEl = document.getElementById('log');
+
+    let peer = null;
+    let serverConn = null;
+    let myPeerId = null;
+    let currentUser = null; // {username, token, isAdmin}
+
+    function lg(...a){ try { logEl.textContent += '\\n' + a.join(' '); logEl.scrollTop = logEl.scrollHeight; } catch(e){} }
+    function setStatus(s){ statusEl.textContent = s; }
+
+    function normalizeHostId(s){
+      if(!s) return '';
+      try {
+        const u = new URL(s);
+        return u.searchParams.get('host') || u.searchParams.get('id') || u.searchParams.get('code') || '';
+      } catch(e){}
+      const m = s.match(/(?:[?&](?:host|id|code)=)([A-Za-z0-9\\-_]+)/);
+      if(m) return m[1];
+      return s.trim();
+    }
+
+    async function sha256Hex(s){
+      const enc = new TextEncoder();
+      const h = await crypto.subtle.digest('SHA-256', enc.encode(s));
+      return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2,'0')).join('');
+    }
+
+    function appendMsg(m){
+      const d = document.createElement('div'); d.className='msg';
+      d.innerHTML = '<div class="meta">'+escapeHtml(m.from||'')+' <span class="small" style="font-weight:400;margin-left:8px;color:#cbd5e1">'+new Date(m.ts||Date.now()).toLocaleTimeString()+'</span></div>'
+                  + '<div>'+escapeHtml(m.text||'')+'</div>';
+      chatEl.appendChild(d); chatEl.scrollTop = chatEl.scrollHeight;
+    }
+    function escapeHtml(s){ return (s||'').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+    function renderUsers(list){ usersEl.innerHTML = ''; (list||[]).forEach(u=>{ const el=document.createElement('div'); el.textContent=u; usersEl.appendChild(el); }); }
+
+    connectBtn.onclick = async ()=>{
+      const id = normalizeHostId(hostInput.value||'');
+      if(!id) return alert('Enter host ID or link');
+      setStatus('connecting...');
+      try {
+        if(!peer || peer.destroyed) peer = new Peer();
+      } catch(e){ lg('peer create err', e); setStatus('peer error'); return; }
+      peer.on('open', idLocal => { myPeerId = idLocal; lg('local id '+idLocal); serverConn = peer.connect(id, {reliable:true}); serverConn.on('open', ()=> { setStatus('connected to host '+id); sessionInfo.textContent = 'Host: '+id; lg('connected'); serverConn.on('data', handleServerMsg); }); serverConn.on('close', ()=> { setStatus('disconnected'); sessionInfo.textContent = 'Not connected'; serverConn=null; }); serverConn.on('error', e=> lg('conn err', e)); });
+      peer.on('error', e=> { lg('peer err', e); setStatus('peer error'); });
+    };
+
+    function handleServerMsg(d){
+      lg('server->', d.type);
+      if(d.type === 'signup-reply'){ alert(d.ok ? 'Account created' : 'Signup failed: '+d.err); }
+      else if(d.type === 'signin-reply'){
+        if(d.ok){ currentUser = { username: d.username, token: d.token, isAdmin: d.isAdmin }; sessionInfo.textContent = 'Signed in: '+d.username + (d.isAdmin ? ' (admin)' : ''); (d.messages||[]).forEach(m=>appendMsg(m)); }
+        else alert('Sign in failed: '+d.err);
+      } else if(d.type === 'message-broadcast'){ appendMsg(d.msg); }
+      else if(d.type === 'presence'){ renderUsers(d.users||[]); }
+      else if(d.type === 'admin-update'){ renderUsers(Object.keys(d.users||{})); if(d.messages) d.messages.forEach(m=>appendMsg(m)); }
+      else if(d.type === 'whoami-reply'){ if(d.ok){ currentUser = currentUser || {}; currentUser.username = d.username; currentUser.isAdmin = d.isAdmin; sessionInfo.textContent = 'Signed in: '+d.username + (d.isAdmin ? ' (admin)' : ''); } }
+      else if(d.type === 'error'){ lg('server error', d.err); }
+    }
+
+    signupBtn.onclick = async ()=>{
+      if(!serverConn) return alert('Connect to host first');
+      const u = (suName.value||'').trim(); const p = suPass.value||''; if(!u||!p) return alert('enter username & password');
+      const ph = await sha256Hex(p);
+      serverConn.send({type:'signup', username:u, passwordHash:ph});
+    };
+
+    signinBtn.onclick = async ()=>{
+      if(!serverConn) return alert('Connect to host first');
+      const u = (inName.value||'').trim(); const p = inPass.value||''; if(!u||!p) return alert('enter username & password');
+      const ph = await sha256Hex(p);
+      serverConn.send({type:'signin', username:u, passwordHash:ph});
+    };
+
+    sendBtn.onclick = async ()=>{
+      if(!serverConn) return alert('Not connected'); if(!currentUser || !currentUser.token) return alert('Sign in first');
+      const t = (msgInput.value||'').trim(); if(!t) return;
+      serverConn.send({type:'message', token: currentUser.token, text: t});
+      msgInput.value='';
+    };
+
+    // allow pressing Enter
+    msgInput.addEventListener('keydown', e => { if(e.key==='Enter') sendBtn.click(); });
+    inPass.addEventListener('keydown', e => { if(e.key==='Enter') signinBtn.click(); });
+    suPass.addEventListener('keydown', e => { if(e.key==='Enter') signupBtn.click(); });
+
+    setStatus('idle');
+    lg('Client ready');
+  </script>
+</body>
+</html>
